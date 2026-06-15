@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const si = require('systeminformation');
 const path = require('path');
 const LogManager = require('./log-manager');
+const TrendPredictor = require('./predictor');
 
 let mainWindow;
 let monitoringInterval = null;
@@ -18,6 +19,8 @@ let splitStrategy = 'daily';
 let maxFileSize = 50 * 1024 * 1024;
 
 let logManager = null;
+let predictor = null;
+let predictionEnabled = true;
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -41,6 +44,7 @@ function createWindow() {
 app.whenReady().then(() => {
   createWindow();
   startMonitoring();
+  initPredictor();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -51,6 +55,9 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', async () => {
   stopMonitoring();
+  if (predictor) {
+    predictor.stop();
+  }
   if (logManager) {
     await logManager.stop();
   }
@@ -69,6 +76,10 @@ function startMonitoring() {
         mainWindow.webContents.send('system-data', data);
       }
       checkAlerts(data);
+      
+      if (predictor && predictionEnabled) {
+        predictor.addDataPoint(data);
+      }
       
       if (logManager && logManager.isLogging) {
         logManager.addRecord(data);
@@ -289,6 +300,13 @@ ipcMain.on('update-thresholds', (event, thresholds) => {
   if (thresholds.maxFileSize) {
     maxFileSize = thresholds.maxFileSize;
   }
+  if (predictor) {
+    predictor.updateThresholds({
+      cpu: alertThresholds.cpu,
+      memory: alertThresholds.memory,
+      disk: alertThresholds.disk
+    });
+  }
   event.reply('thresholds-updated', { ...alertThresholds, splitStrategy, maxFileSize });
 });
 
@@ -388,4 +406,75 @@ ipcMain.on('delete-old-logs', async (event, daysToKeep) => {
 
 ipcMain.on('get-history-data', (event) => {
   event.reply('history-data', []);
+});
+
+function initPredictor() {
+  predictor = new TrendPredictor({
+    thresholds: {
+      cpu: alertThresholds.cpu,
+      memory: alertThresholds.memory,
+      disk: alertThresholds.disk
+    }
+  });
+
+  predictor.on('prediction', (result) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('prediction-result', result);
+    }
+  });
+
+  predictor.on('prediction-warnings', (warnings) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('prediction-warnings', warnings);
+    }
+  });
+
+  predictor.on('prediction-skipped', (info) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('prediction-status', {
+        status: 'skipped',
+        reason: info.reason,
+        dataCount: info.count
+      });
+    }
+  });
+
+  predictor.start();
+}
+
+ipcMain.on('toggle-prediction', (event, enabled) => {
+  predictionEnabled = enabled;
+  if (predictor) {
+    if (enabled) {
+      predictor.start();
+    } else {
+      predictor.stop();
+    }
+  }
+  event.reply('prediction-toggled', { enabled: predictionEnabled });
+});
+
+ipcMain.on('get-prediction-status', (event) => {
+  const status = {
+    enabled: predictionEnabled,
+    isRunning: predictor ? predictor.isRunning : false,
+    bufferStats: predictor ? predictor.getBufferStats() : null,
+    lastPrediction: predictor ? predictor.getLastPrediction() : null
+  };
+  event.reply('prediction-status-data', status);
+});
+
+ipcMain.on('run-prediction-now', (event) => {
+  if (predictor && predictionEnabled) {
+    const result = predictor.runPrediction();
+    if (result) {
+      event.reply('prediction-result', result);
+    } else {
+      event.reply('prediction-status', {
+        status: 'skipped',
+        reason: 'insufficient_data',
+        dataCount: predictor.dataBuffer.length
+      });
+    }
+  }
 });

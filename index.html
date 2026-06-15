@@ -16,6 +16,7 @@
       </div>
       <nav class="tabs">
         <button class="tab-btn active" data-tab="realtime">实时监控</button>
+        <button class="tab-btn" data-tab="prediction">趋势预测</button>
         <button class="tab-btn" data-tab="history">历史记录</button>
         <button class="tab-btn" data-tab="files">日志文件</button>
       </nav>
@@ -134,6 +135,125 @@
             </div>
           </div>
         </section>
+
+        <div class="prediction-warning-banner" id="predictionWarningBanner" style="display: none;">
+          <div class="warning-banner-icon">🔮</div>
+          <div class="warning-banner-content" id="predictionWarningText"></div>
+          <button class="warning-banner-close" id="closePredictionWarning">×</button>
+        </div>
+      </div>
+
+      <div class="tab-content" id="tab-prediction">
+        <div class="prediction-panel">
+          <div class="panel-header">
+            <h3>🔮 性能趋势预测</h3>
+            <div class="prediction-controls">
+              <label class="checkbox-label prediction-toggle">
+                <input type="checkbox" id="predictionToggle" checked>
+                <span class="toggle-switch"></span>
+                启用预测
+              </label>
+              <button class="btn btn-primary btn-sm" id="btnRunPrediction">立即预测</button>
+            </div>
+          </div>
+
+          <div class="prediction-info-bar" id="predictionInfoBar">
+            <div class="prediction-info-item">
+              <span class="prediction-info-label">数据量</span>
+              <span class="prediction-info-value" id="predictionDataCount">0 点</span>
+            </div>
+            <div class="prediction-info-item">
+              <span class="prediction-info-label">数据跨度</span>
+              <span class="prediction-info-value" id="predictionDataSpan">0 小时</span>
+            </div>
+            <div class="prediction-info-item">
+              <span class="prediction-info-label">基线类型</span>
+              <span class="prediction-info-value" id="predictionDayType">-</span>
+            </div>
+            <div class="prediction-info-item">
+              <span class="prediction-info-label">上次预测</span>
+              <span class="prediction-info-value" id="predictionLastTime">-</span>
+            </div>
+            <div class="prediction-info-item">
+              <span class="prediction-info-label">预测状态</span>
+              <span class="prediction-info-value prediction-status-waiting" id="predictionStatus">等待数据</span>
+            </div>
+          </div>
+
+          <div class="prediction-charts">
+            <div class="chart-card prediction-chart-card">
+              <div class="chart-header">
+                <h3>CPU 使用率预测</h3>
+                <div class="prediction-trend-badge" id="cpuTrendBadge">-</div>
+              </div>
+              <div class="chart-container prediction-chart-container">
+                <canvas id="cpuPredictionChart"></canvas>
+              </div>
+            </div>
+
+            <div class="chart-card prediction-chart-card">
+              <div class="chart-header">
+                <h3>内存使用率预测</h3>
+                <div class="prediction-trend-badge" id="memoryTrendBadge">-</div>
+              </div>
+              <div class="chart-container prediction-chart-container">
+                <canvas id="memoryPredictionChart"></canvas>
+              </div>
+            </div>
+
+            <div class="chart-card prediction-chart-card">
+              <div class="chart-header">
+                <h3>磁盘使用率预测</h3>
+                <div class="prediction-trend-badge" id="diskTrendBadge">-</div>
+              </div>
+              <div class="chart-container prediction-chart-container">
+                <canvas id="diskPredictionChart"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <div class="prediction-warnings-section" id="predictionWarningsSection" style="display: none;">
+            <div class="panel-header">
+              <h3>🚨 预测预警</h3>
+              <span class="badge" id="predictionWarningCount">0</span>
+            </div>
+            <div class="prediction-warnings-list" id="predictionWarningsList"></div>
+          </div>
+
+          <div class="prediction-model-info">
+            <div class="model-info-card">
+              <h4>模型说明</h4>
+              <p>基于最小二乘法线性回归，利用过去24小时的数据拟合趋势线，预测未来1小时的资源使用走向。</p>
+              <ul>
+                <li>数据采样间隔：5分钟</li>
+                <li>预测范围：未来60分钟（12个数据点）</li>
+                <li>置信区间：95% 置信度</li>
+                <li>基线模型：工作日/周末分别建模</li>
+              </ul>
+            </div>
+            <div class="model-info-card">
+              <h4>趋势图例</h4>
+              <div class="legend-items">
+                <div class="legend-item">
+                  <span class="legend-line legend-line-solid"></span>
+                  <span>历史实际值</span>
+                </div>
+                <div class="legend-item">
+                  <span class="legend-line legend-line-dashed"></span>
+                  <span>预测趋势线</span>
+                </div>
+                <div class="legend-item">
+                  <span class="legend-area legend-area-confidence"></span>
+                  <span>95% 置信区间</span>
+                </div>
+                <div class="legend-item">
+                  <span class="legend-line legend-line-threshold"></span>
+                  <span>安全阈值线</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div class="tab-content" id="tab-history">

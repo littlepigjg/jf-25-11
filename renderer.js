@@ -3,6 +3,9 @@ const { ipcRenderer } = require('electron');
 let cpuMemoryChart;
 let networkChart;
 let historyChart;
+let cpuPredictionChart;
+let memoryPredictionChart;
+let diskPredictionChart;
 let cpuData = [];
 let memoryData = [];
 let networkUpData = [];
@@ -17,13 +20,18 @@ let historyOffset = 0;
 let historyHasMore = false;
 let historyTotal = 0;
 let currentFiles = [];
+let lastPredictionResult = null;
+let currentThresholds = { cpu: 80, memory: 80, disk: 90 };
+let predictionHistoryData = { cpu: [], memory: [], disk: [] };
 
 document.addEventListener('DOMContentLoaded', () => {
   initCharts();
+  initPredictionCharts();
   bindEvents();
   ipcRenderer.send('get-thresholds');
   ipcRenderer.send('get-logging-status');
   ipcRenderer.send('get-alert-history');
+  ipcRenderer.send('get-prediction-status');
   setDefaultDates();
 });
 
@@ -111,6 +119,68 @@ function initCharts() {
           tension: 0.4,
           pointRadius: 0,
           pointHoverRadius: 4
+        },
+        {
+          label: 'CPU 预测',
+          data: [],
+          borderColor: 'rgba(124, 58, 237, 0.5)',
+          borderWidth: 2,
+          borderDash: [6, 4],
+          fill: false,
+          tension: 0.2,
+          pointRadius: 0,
+          pointHoverRadius: 3
+        },
+        {
+          label: '内存预测',
+          data: [],
+          borderColor: 'rgba(16, 185, 129, 0.5)',
+          borderWidth: 2,
+          borderDash: [6, 4],
+          fill: false,
+          tension: 0.2,
+          pointRadius: 0,
+          pointHoverRadius: 3
+        },
+        {
+          label: 'CPU 置信上界',
+          data: [],
+          borderColor: 'transparent',
+          backgroundColor: 'rgba(124, 58, 237, 0.08)',
+          borderWidth: 0,
+          fill: '+1',
+          tension: 0.2,
+          pointRadius: 0
+        },
+        {
+          label: 'CPU 置信下界',
+          data: [],
+          borderColor: 'transparent',
+          backgroundColor: 'transparent',
+          borderWidth: 0,
+          fill: false,
+          tension: 0.2,
+          pointRadius: 0
+        },
+        {
+          label: '内存置信上界',
+          data: [],
+          borderColor: 'transparent',
+          backgroundColor: 'rgba(16, 185, 129, 0.08)',
+          borderWidth: 0,
+          fill: '+1',
+          tension: 0.2,
+          pointRadius: 0
+        },
+        {
+          label: '内存置信下界',
+          data: [],
+          borderColor: 'transparent',
+          backgroundColor: 'transparent',
+          borderWidth: 0,
+          fill: false,
+          tension: 0.2,
+          pointRadius: 0
         }
       ]
     },
@@ -205,6 +275,230 @@ function initCharts() {
   });
 }
 
+function initPredictionCharts() {
+  const createPredictionOptions = (color, thresholdValue) => ({
+    responsive: true,
+    maintainAspectRatio: false,
+    animation: { duration: 500 },
+    plugins: {
+      legend: {
+        display: true,
+        position: 'top',
+        labels: {
+          color: '#94a3b8',
+          font: { size: 11 },
+          filter: (item) => !item.text.includes('隐藏')
+        }
+      },
+      annotation: {}
+    },
+    scales: {
+      x: {
+        grid: { color: 'rgba(71, 85, 105, 0.3)' },
+        ticks: {
+          color: '#94a3b8',
+          font: { size: 9 },
+          maxRotation: 45,
+          maxTicksLimit: 12
+        }
+      },
+      y: {
+        min: 0,
+        max: 100,
+        grid: { color: 'rgba(71, 85, 105, 0.3)' },
+        ticks: {
+          color: '#94a3b8',
+          font: { size: 10 },
+          callback: value => value + '%'
+        }
+      }
+    }
+  });
+
+  const cpuCtx = document.getElementById('cpuPredictionChart').getContext('2d');
+  cpuPredictionChart = new Chart(cpuCtx, {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [
+        {
+          label: 'CPU 历史值',
+          data: [],
+          borderColor: '#7c3aed',
+          backgroundColor: 'rgba(124, 58, 237, 0.1)',
+          borderWidth: 2,
+          fill: true,
+          tension: 0.3,
+          pointRadius: 0
+        },
+        {
+          label: 'CPU 预测',
+          data: [],
+          borderColor: 'rgba(124, 58, 237, 0.6)',
+          borderWidth: 2,
+          borderDash: [8, 4],
+          fill: false,
+          tension: 0.2,
+          pointRadius: 2,
+          pointStyle: 'crossRot'
+        },
+        {
+          label: '置信上界(隐藏)',
+          data: [],
+          borderColor: 'transparent',
+          backgroundColor: 'rgba(124, 58, 237, 0.1)',
+          borderWidth: 0,
+          fill: '+1',
+          tension: 0.2,
+          pointRadius: 0
+        },
+        {
+          label: '置信下界(隐藏)',
+          data: [],
+          borderColor: 'transparent',
+          backgroundColor: 'transparent',
+          borderWidth: 0,
+          fill: false,
+          tension: 0.2,
+          pointRadius: 0
+        },
+        {
+          label: '安全阈值',
+          data: [],
+          borderColor: 'rgba(239, 68, 68, 0.6)',
+          borderWidth: 1,
+          borderDash: [4, 4],
+          fill: false,
+          pointRadius: 0
+        }
+      ]
+    },
+    options: createPredictionOptions('#7c3aed', currentThresholds.cpu)
+  });
+
+  const memoryCtx = document.getElementById('memoryPredictionChart').getContext('2d');
+  memoryPredictionChart = new Chart(memoryCtx, {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [
+        {
+          label: '内存 历史值',
+          data: [],
+          borderColor: '#10b981',
+          backgroundColor: 'rgba(16, 185, 129, 0.1)',
+          borderWidth: 2,
+          fill: true,
+          tension: 0.3,
+          pointRadius: 0
+        },
+        {
+          label: '内存 预测',
+          data: [],
+          borderColor: 'rgba(16, 185, 129, 0.6)',
+          borderWidth: 2,
+          borderDash: [8, 4],
+          fill: false,
+          tension: 0.2,
+          pointRadius: 2,
+          pointStyle: 'crossRot'
+        },
+        {
+          label: '置信上界(隐藏)',
+          data: [],
+          borderColor: 'transparent',
+          backgroundColor: 'rgba(16, 185, 129, 0.1)',
+          borderWidth: 0,
+          fill: '+1',
+          tension: 0.2,
+          pointRadius: 0
+        },
+        {
+          label: '置信下界(隐藏)',
+          data: [],
+          borderColor: 'transparent',
+          backgroundColor: 'transparent',
+          borderWidth: 0,
+          fill: false,
+          tension: 0.2,
+          pointRadius: 0
+        },
+        {
+          label: '安全阈值',
+          data: [],
+          borderColor: 'rgba(239, 68, 68, 0.6)',
+          borderWidth: 1,
+          borderDash: [4, 4],
+          fill: false,
+          pointRadius: 0
+        }
+      ]
+    },
+    options: createPredictionOptions('#10b981', currentThresholds.memory)
+  });
+
+  const diskCtx = document.getElementById('diskPredictionChart').getContext('2d');
+  diskPredictionChart = new Chart(diskCtx, {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [
+        {
+          label: '磁盘 历史值',
+          data: [],
+          borderColor: '#f59e0b',
+          backgroundColor: 'rgba(245, 158, 11, 0.1)',
+          borderWidth: 2,
+          fill: true,
+          tension: 0.3,
+          pointRadius: 0
+        },
+        {
+          label: '磁盘 预测',
+          data: [],
+          borderColor: 'rgba(245, 158, 11, 0.6)',
+          borderWidth: 2,
+          borderDash: [8, 4],
+          fill: false,
+          tension: 0.2,
+          pointRadius: 2,
+          pointStyle: 'crossRot'
+        },
+        {
+          label: '置信上界(隐藏)',
+          data: [],
+          borderColor: 'transparent',
+          backgroundColor: 'rgba(245, 158, 11, 0.1)',
+          borderWidth: 0,
+          fill: '+1',
+          tension: 0.2,
+          pointRadius: 0
+        },
+        {
+          label: '置信下界(隐藏)',
+          data: [],
+          borderColor: 'transparent',
+          backgroundColor: 'transparent',
+          borderWidth: 0,
+          fill: false,
+          tension: 0.2,
+          pointRadius: 0
+        },
+        {
+          label: '安全阈值',
+          data: [],
+          borderColor: 'rgba(239, 68, 68, 0.6)',
+          borderWidth: 1,
+          borderDash: [4, 4],
+          fill: false,
+          pointRadius: 0
+        }
+      ]
+    },
+    options: createPredictionOptions('#f59e0b', currentThresholds.disk)
+  });
+}
+
 function bindEvents() {
   document.querySelectorAll('.tab-btn').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -285,6 +579,20 @@ function bindEvents() {
   document.getElementById('maxFileSize').addEventListener('input', (e) => {
     document.getElementById('maxFileSizeValue').textContent = e.target.value + ' MB';
   });
+
+  document.getElementById('predictionToggle').addEventListener('change', (e) => {
+    ipcRenderer.send('toggle-prediction', e.target.checked);
+  });
+
+  document.getElementById('btnRunPrediction').addEventListener('click', () => {
+    ipcRenderer.send('run-prediction-now');
+    document.getElementById('predictionStatus').textContent = '预测中...';
+    document.getElementById('predictionStatus').className = 'prediction-info-value prediction-status-running';
+  });
+
+  document.getElementById('closePredictionWarning').addEventListener('click', () => {
+    document.getElementById('predictionWarningBanner').style.display = 'none';
+  });
 }
 
 function switchTab(tab) {
@@ -298,6 +606,11 @@ function switchTab(tab) {
   if (tab === 'files') {
     refreshFiles();
   }
+  if (tab === 'prediction') {
+    if (cpuPredictionChart) cpuPredictionChart.resize();
+    if (memoryPredictionChart) memoryPredictionChart.resize();
+    if (diskPredictionChart) diskPredictionChart.resize();
+  }
 }
 
 ipcRenderer.on('system-data', (event, data) => {
@@ -305,6 +618,17 @@ ipcRenderer.on('system-data', (event, data) => {
   updateCharts(data);
   currentProcesses = data.topProcesses;
   renderProcesses(currentProcesses);
+
+  predictionHistoryData.cpu.push({ t: data.timestamp, v: data.cpu.usage });
+  predictionHistoryData.memory.push({ t: data.timestamp, v: data.memory.usage });
+  predictionHistoryData.disk.push({ t: data.timestamp, v: data.disk.usage });
+
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+  for (const key of Object.keys(predictionHistoryData)) {
+    while (predictionHistoryData[key].length > 0 && new Date(predictionHistoryData[key][0].t).getTime() < cutoff) {
+      predictionHistoryData[key].shift();
+    }
+  }
 });
 
 ipcRenderer.on('alerts', (event, alerts) => {
@@ -354,6 +678,7 @@ ipcRenderer.on('log-flushed', (event, info) => {
 });
 
 ipcRenderer.on('thresholds-data', (event, thresholds) => {
+  currentThresholds = { cpu: thresholds.cpu, memory: thresholds.memory, disk: thresholds.disk };
   document.getElementById('cpuThreshold').value = thresholds.cpu;
   document.getElementById('cpuThresholdValue').textContent = thresholds.cpu + '%';
   document.getElementById('memoryThreshold').value = thresholds.memory;
@@ -372,6 +697,7 @@ ipcRenderer.on('thresholds-data', (event, thresholds) => {
 });
 
 ipcRenderer.on('thresholds-updated', (event, thresholds) => {
+  currentThresholds = { cpu: thresholds.cpu, memory: thresholds.memory, disk: thresholds.disk };
   showToast('success', '设置已保存');
   closeSettings();
 });
@@ -417,6 +743,45 @@ ipcRenderer.on('old-logs-deleted', (event, result) => {
   refreshFiles();
 });
 
+ipcRenderer.on('prediction-result', (event, result) => {
+  lastPredictionResult = result;
+  updatePredictionUI(result);
+  updateRealtimeChartPrediction(result);
+  updatePredictionCharts(result);
+});
+
+ipcRenderer.on('prediction-warnings', (event, warnings) => {
+  showPredictionWarnings(warnings);
+});
+
+ipcRenderer.on('prediction-status', (event, info) => {
+  if (info.status === 'skipped') {
+    const statusEl = document.getElementById('predictionStatus');
+    if (statusEl) {
+      statusEl.textContent = `数据不足 (${info.dataCount}/6)`;
+      statusEl.className = 'prediction-info-value prediction-status-waiting';
+    }
+  }
+});
+
+ipcRenderer.on('prediction-status-data', (event, status) => {
+  document.getElementById('predictionToggle').checked = status.enabled;
+  if (status.bufferStats) {
+    document.getElementById('predictionDataCount').textContent = status.bufferStats.size + ' 点';
+    const hours = (status.bufferStats.durationMs / 3600000).toFixed(1);
+    document.getElementById('predictionDataSpan').textContent = hours + ' 小时';
+  }
+  if (status.lastPrediction) {
+    lastPredictionResult = status.lastPrediction;
+    updatePredictionUI(status.lastPrediction);
+    updatePredictionCharts(status.lastPrediction);
+  }
+});
+
+ipcRenderer.on('prediction-toggled', (event, data) => {
+  showToast('info', data.enabled ? '趋势预测已启用' : '趋势预测已关闭');
+});
+
 function updateStats(data) {
   document.getElementById('cpuValue').textContent = data.cpu.usage.toFixed(1);
   document.getElementById('cpuCores').textContent = data.cpu.cores;
@@ -456,6 +821,158 @@ function updateCharts(data) {
   
   cpuMemoryChart.update('none');
   networkChart.update('none');
+}
+
+function updateRealtimeChartPrediction(result) {
+  const chart = cpuMemoryChart;
+  if (!chart) return;
+
+  const predLabels = result.futureTimestamps.map(t => {
+    const dt = new Date(t);
+    return dt.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  });
+
+  const numActual = labels.length;
+  const numPred = predLabels.length;
+  const gap = new Array(numActual - 1).fill(null);
+
+  const cpuPredData = [...gap, cpuData[numActual - 1], ...result.predictions.cpu.values];
+  const memPredData = [...gap, memoryData[numActual - 1], ...result.predictions.memory.values];
+  const cpuUpperData = [...gap, cpuData[numActual - 1], ...result.predictions.cpu.upper];
+  const cpuLowerData = [...gap, cpuData[numActual - 1], ...result.predictions.cpu.lower];
+  const memUpperData = [...gap, memoryData[numActual - 1], ...result.predictions.memory.upper];
+  const memLowerData = [...gap, memoryData[numActual - 1], ...result.predictions.memory.lower];
+
+  const allLabels = [...labels, ...predLabels];
+
+  chart.data.labels = allLabels;
+  chart.data.datasets[2].data = cpuPredData;
+  chart.data.datasets[3].data = memPredData;
+  chart.data.datasets[4].data = cpuUpperData;
+  chart.data.datasets[5].data = cpuLowerData;
+  chart.data.datasets[6].data = memUpperData;
+  chart.data.datasets[7].data = memLowerData;
+
+  chart.update('none');
+}
+
+function updatePredictionUI(result) {
+  document.getElementById('predictionDataCount').textContent = result.dataPoints + ' 点';
+  
+  if (result.dayType === 'weekday') {
+    document.getElementById('predictionDayType').textContent = '工作日基线';
+  } else {
+    document.getElementById('predictionDayType').textContent = '周末基线';
+  }
+
+  document.getElementById('predictionLastTime').textContent = 
+    new Date(result.timestamp).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+  const statusEl = document.getElementById('predictionStatus');
+  statusEl.textContent = '预测完成';
+  statusEl.className = 'prediction-info-value prediction-status-active';
+
+  const metrics = ['cpu', 'memory', 'disk'];
+  const badgeIds = { cpu: 'cpuTrendBadge', memory: 'memoryTrendBadge', disk: 'diskTrendBadge' };
+  const trendLabels = { rising: '↑ 上升', falling: '↓ 下降', stable: '→ 平稳' };
+  const trendClasses = { rising: 'trend-rising', falling: 'trend-falling', stable: 'trend-stable' };
+
+  for (const metric of metrics) {
+    const badge = document.getElementById(badgeIds[metric]);
+    if (badge && result.predictions[metric]) {
+      const trend = result.predictions[metric].regression.trend;
+      badge.textContent = trendLabels[trend];
+      badge.className = 'prediction-trend-badge ' + trendClasses[trend];
+    }
+  }
+}
+
+function updatePredictionCharts(result) {
+  const metrics = ['cpu', 'memory', 'disk'];
+  const charts = { cpu: cpuPredictionChart, memory: memoryPredictionChart, disk: diskPredictionChart };
+
+  for (const metric of metrics) {
+    const chart = charts[metric];
+    if (!chart || !result.predictions[metric]) continue;
+
+    const pred = result.predictions[metric];
+    const histData = predictionHistoryData[metric];
+    const threshold = currentThresholds[metric];
+
+    const histLabels = histData.map(d => {
+      const dt = new Date(d.t);
+      return dt.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+    });
+
+    const predLabels = result.futureTimestamps.map(t => {
+      const dt = new Date(t);
+      return dt.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+    });
+
+    const lastHistValue = histData.length > 0 ? histData[histData.length - 1].v : null;
+    const lastHistLabel = histLabels.length > 0 ? histLabels[histLabels.length - 1] : null;
+
+    const allLabels = [...histLabels, ...predLabels];
+
+    const histValues = histData.map(d => d.v);
+    const predValues = lastHistValue !== null ? [lastHistValue, ...pred.values] : [...pred.values];
+    const upperValues = lastHistValue !== null ? [lastHistValue, ...pred.upper] : [...pred.upper];
+    const lowerValues = lastHistValue !== null ? [lastHistValue, ...pred.lower] : [...pred.lower];
+
+    const histDataset = [...histValues, ...new Array(predValues.length - 1).fill(null)];
+    const predDataset = [...new Array(histValues.length - 1).fill(null), ...predValues];
+    const upperDataset = [...new Array(histValues.length - 1).fill(null), ...upperValues];
+    const lowerDataset = [...new Array(histValues.length - 1).fill(null), ...lowerValues];
+    const thresholdDataset = new Array(allLabels.length).fill(threshold);
+
+    chart.data.labels = allLabels;
+    chart.data.datasets[0].data = histDataset;
+    chart.data.datasets[1].data = predDataset;
+    chart.data.datasets[2].data = upperDataset;
+    chart.data.datasets[3].data = lowerDataset;
+    chart.data.datasets[4].data = thresholdDataset;
+
+    chart.update('none');
+  }
+}
+
+function showPredictionWarnings(warnings) {
+  if (!warnings || warnings.length === 0) return;
+
+  const banner = document.getElementById('predictionWarningBanner');
+  const textEl = document.getElementById('predictionWarningText');
+  
+  const messages = warnings.map(w => w.message).join('；');
+  textEl.textContent = messages;
+  banner.style.display = 'flex';
+
+  const section = document.getElementById('predictionWarningsSection');
+  section.style.display = 'block';
+  document.getElementById('predictionWarningCount').textContent = warnings.length;
+
+  const list = document.getElementById('predictionWarningsList');
+  list.innerHTML = warnings.map(w => {
+    const levelIcon = w.level === 'critical' ? '🚨' : '⚠️';
+    const levelClass = w.level === 'critical' ? 'prediction-warning-critical' : 'prediction-warning-warning';
+    return `
+      <div class="prediction-warning-item ${levelClass}">
+        <div class="prediction-warning-icon">${levelIcon}</div>
+        <div class="prediction-warning-content">
+          <div class="prediction-warning-message">${escapeHtml(w.message)}</div>
+          <div class="prediction-warning-detail">
+            预测值: ${w.predictedValue}% | 阈值: ${w.threshold}% | ${w.minutesAhead}分钟后
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  const hasCritical = warnings.some(w => w.level === 'critical');
+  if (hasCritical) {
+    showToast('error', '预测预警：资源即将达到危险水平！');
+  } else {
+    showToast('warning', '预测预警：资源使用率可能超过安全阈值');
+  }
 }
 
 function renderProcesses(processes) {
